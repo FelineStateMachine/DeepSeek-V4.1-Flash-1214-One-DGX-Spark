@@ -11,7 +11,7 @@
   <a href="https://x.com/MiaAI_lab" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin:0 8px;vertical-align:middle;"><img src="https://img.shields.io/badge/Follow%20me%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" alt="Follow Mia on X" height="28" style="height:28px;width:auto;vertical-align:middle;border:0;" /></a>
 </p>
 
-Serve **DeepSeek-V4.1-Flash-1214** (`EXL3 1.7.1`, `mul1` codebook) on a **single NVIDIA DGX Spark** (`1.55 bpw + DSpark + Native CUDA Vision`, TP=1, `./start.sh`) through an OpenAI & Anthropic-compatible API, using upstream [TensorFold](https://github.com/ashhart/TensorFold) (`dsv41-serve`) with GB10 optimization and memory patches (`zig/patches-upstream/0001`–`0102`) and [`spark-attic`](https://github.com/bertholomus/spark-attic) display-carveout support. *(For 2× DGX Spark `2.92 bpw` TP=2, see [DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks).)*
+Serve **DeepSeek-V4.1-Flash-1214** (`EXL3 1.7.1`, `mul1` codebook) on a **single NVIDIA DGX Spark** (`1.55 bpw + DSpark + Native CUDA Vision`, TP=1, `./start.sh`) through an OpenAI & Anthropic-compatible API, using upstream [TensorFold](https://github.com/ashhart/TensorFold) (`dsv41-serve`) with GB10 optimization and memory patches (`zig/patches-upstream/0001`–`0103`) and [`spark-attic`](https://github.com/bertholomus/spark-attic) display-carveout support. *(For 2× DGX Spark `2.92 bpw` TP=2, see [DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks).)*
 
 > [!CAUTION]
 > **Single DGX Spark (`TP=1`) Users — You MUST Follow Every Host Setup Step!**
@@ -25,7 +25,7 @@ Serve **DeepSeek-V4.1-Flash-1214** (`EXL3 1.7.1`, `mul1` codebook) on a **single
 > Skipping any of these steps will cause `PoolDoesNotFit` at boot or OOM/`memguard` kills under load. *(If you cannot dedicate the Spark or still hit OOM, disable Vision with `VISION=0` or DSpark with `DRAFTS=0`.)*
 
 - **API:** OpenAI-compatible & Anthropic Messages at `http://<head>:8888/v1` (thinking on/off, tool calling, HTTP/SSE logprobs, OpenAI `prediction` copy-drafting, 1214 `tokenize_prompt` control-token boundaries, **vision up to 50 images per request / 40,000 visual tokens**, DSpark speculative decoding).
-- **Engine:** Upstream [ashhart/TensorFold](https://github.com/ashhart/TensorFold) (`83b5b7f1`, Zig 0.17.0, `sm_121`) + 102 CUDA/Zig patches (`zig/patches-upstream/0001`–`0102`), single container (`./start.sh`) with embedded native CUDA Vision — no Python sidecar required.
+- **Engine:** Upstream [ashhart/TensorFold](https://github.com/ashhart/TensorFold) (`83b5b7f1`, Zig 0.17.0, `sm_121`) + 103 CUDA/Zig patches (`zig/patches-upstream/0001`–`0103`), single container (`./start.sh`) with embedded native CUDA Vision — no Python sidecar required.
 - **1× DGX Spark (TP=1):** `1.55 bpw + DSpark + Native Streaming BF16 CUDA Vision` (`108.5 GiB`, `98.8%` of 2× Spark benchmark accuracy), **full `1M` (`1,048,576`) default context & shared 5-bit MLA KV pool** (`PARALLEL=4`, `MAX_TOKENS=131072`), **`2,043 / 2,044 MiB` `spark-attic` display carveout**, **`4.80 GiB` post-boot / `4.40 GiB` settled / `3.82 GiB` global-lowest `MemAvailable`** across full 1M stress + live Vision (`0 MiB` idle Vision, no sidecar container).
 - **Versions:** `main` / tag `v1214` serves **DeepSeek-V4.1-Flash-1214** (`mul1` EXL3); for the older **1017** checkpoint (`mcg` EXL3), use `git checkout v1017` (or branch `1017`).
 - **One command:** `./start.sh` starts cleanly; `./start.sh restart` restarts; `./stop.sh` stops cleanly.
@@ -172,6 +172,14 @@ Both checkpoints include three freshly fitted **Adaptive `1.50 bpw` DSpark** MTP
 
 - **BF16 Vision Encoder Parity (Quantized Checkpoint):** Deterministic `448 × 672` image (`32 × 48` patch grid, `176` embeddings / `189` span tokens) achieved **`0.999985` mean cosine similarity** vs float32 reference (`1.52%` max relative error), and passed integrated runtime verification (target + packed DSpark + native BF16 vision + external Engram + all 40 target image routing biases + visual prompts + exact 16-token greedy text regression).
 - **Embedded Native Streaming BF16 CUDA Vision (`0086`, GB10):** Verified **`cos = 0.99998`** parity vs the PyTorch reference encoder on `2640 × 1720` (`8,625`-patch) images with **`0 MiB` idle** RAM/VRAM and `~175 MiB` transient scratch freed immediately after every encode.
+
+### Native CUDA image routing
+
+Patch `0103` backports [the two-Spark image routing fix by matias-casal](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/175) as [shipped in patch 0081](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/blob/3f1096c/zig/patches-upstream/0081-dsv41-0081-native-CUDA-image-routing.patch). With vision enabled, CUDA now loads the visual router bias and masks the text-only Engram contribution on image rows. This changes model outputs on image prompts. The checkpoint and quantization stay the same.
+
+On upgrade, `./start.sh restart` runs `./scripts/prepare-tp1.sh` automatically with the default preparation settings. The first vision-enabled load uses a new prepared-weight cache key. Allow space for another copy of the prepared weights if you keep the old cache.
+
+Run `python3 tools/validate.py --vision-order` to check red and blue cards in both orders, with and without A/B labels, plus same-color controls. This diagnostic reports each pair separately and exits nonzero if any answer is wrong. For a custom port or model ID, use `python3 tools/validate.py http://127.0.0.1:PORT --model NAME --vision-order`.
 
 ### Single-Spark Memory Architecture & Patches (`0077`–`0086`)
 
@@ -333,7 +341,7 @@ scripts/prepare.sh, prepare-tp1.sh Docker build, weight sync, Engram packing, sm
 scripts/generate_assets.sh        engram-token-map.bin, rope.bin, and Triton AOT cubin builder
 scripts/memguard.sh               OOM memory watchdog
 zig/Dockerfile                    reproducible Zig 0.17.0 + CUDA sm_121 build
-zig/patches-upstream/             patches 0001-0102 applied onto ashhart/TensorFold @ 83b5b7f1
+zig/patches-upstream/             patches 0001-0103 applied onto ashhart/TensorFold @ 83b5b7f1
 tools/vision/                     DeepSeek-V4.1 ViT+Aligner, video frames, and on-demand vision_proxy.py
 tools/                            bench.py, validate.py, smoke.py, exact.py, needle.py
 ```
