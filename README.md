@@ -173,14 +173,6 @@ Both checkpoints include three freshly fitted **Adaptive `1.50 bpw` DSpark** MTP
 - **BF16 Vision Encoder Parity (Quantized Checkpoint):** Deterministic `448 × 672` image (`32 × 48` patch grid, `176` embeddings / `189` span tokens) achieved **`0.999985` mean cosine similarity** vs float32 reference (`1.52%` max relative error), and passed integrated runtime verification (target + packed DSpark + native BF16 vision + external Engram + all 40 target image routing biases + visual prompts + exact 16-token greedy text regression).
 - **Embedded Native Streaming BF16 CUDA Vision (`0086`, GB10):** Verified **`cos = 0.99998`** parity vs the PyTorch reference encoder on `2640 × 1720` (`8,625`-patch) images with **`0 MiB` idle** RAM/VRAM and `~175 MiB` transient scratch freed immediately after every encode.
 
-### Native CUDA image routing
-
-Patch `0103` backports [the two-Spark image routing fix by matias-casal](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/175) as [shipped in patch 0081](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/blob/3f1096c/zig/patches-upstream/0081-dsv41-0081-native-CUDA-image-routing.patch). With vision enabled, CUDA now loads the visual router bias and masks the text-only Engram contribution on image rows. This changes model outputs on image prompts. The checkpoint and quantization stay the same.
-
-On upgrade, `./start.sh restart` runs `./scripts/prepare-tp1.sh` automatically with the default preparation settings. The first vision-enabled load uses a new prepared-weight cache key. Allow space for another copy of the prepared weights if you keep the old cache.
-
-Run `python3 tools/validate.py --vision-order` to check red and blue cards in both orders, with and without A/B labels, plus same-color controls. This diagnostic reports each pair separately and exits nonzero if any answer is wrong. For a custom port or model ID, use `python3 tools/validate.py http://127.0.0.1:PORT --model NAME --vision-order`.
-
 ### Single-Spark Memory Architecture & Patches (`0077`–`0086`)
 
 Fitting `107.6 GiB` of weights + DSpark + Native Vision + **full `1M` (`1,048,576`) KV** + 4 slots with **`4.4–4.8 GiB` idle / `3.82 GiB` stress-minimum `MemAvailable`** inside `121.7 GiB` Linux-visible unified RAM (far above the `1.5 GiB` `memguard` floor) relies on ten targeted engine patches and TP=1 runtime tuning:
